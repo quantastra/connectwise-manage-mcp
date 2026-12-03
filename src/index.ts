@@ -49,6 +49,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { getEntraConfig, createJwksClient, validateToken } from "./auth/middleware.js";
+import { staticBearerIsReadOnly } from "./access.js";
 import {
   handleProtectedResource,
   handleAuthServerMetadata,
@@ -314,6 +315,9 @@ export async function startHttpTransport(): Promise<HttpServer> {
       // Entra ID auth check
       // ------------------------------------------------------------------
       const handleMcp = async () => {
+        // Set from the caller's identity when OAuth is on; MCP_READ_ONLY is
+        // applied inside createMcpServer for every session regardless.
+        let sessionReadOnly = false;
         if (oauthEnabled && entraConfig) {
           const authHeader = req.headers.authorization;
 
@@ -344,16 +348,20 @@ export async function startHttpTransport(): Promise<HttpServer> {
                 createHash("sha256").update(entraConfig.bearerToken).digest(),
               );
             if (staticTokenMatch) {
+              // The static token skips Entra sign-in, roles and MFA, so it is
+              // read-only unless MCP_BEARER_TOKEN_ACCESS=read-write.
               identity = {
                 upn: "cli-user",
                 roles: [entraConfig.requiredRole],
                 oid: "static",
+                readOnly: staticBearerIsReadOnly(),
               };
             } else {
               identity = await validateToken(token, entraConfig, jwksClient!);
             }
+            sessionReadOnly = identity.readOnly;
             console.error(
-              `[audit] ${identity.upn} | ${new Date().toISOString()} | POST /mcp`,
+              `[audit] ${identity.upn} | ${new Date().toISOString()} | POST /mcp | ${identity.readOnly ? "read-only" : "read-write"}`,
             );
           } catch (err) {
             if (err instanceof AuthError) {
@@ -412,7 +420,7 @@ export async function startHttpTransport(): Promise<HttpServer> {
         // ------------------------------------------------------------------
         // MCP handler
         // ------------------------------------------------------------------
-        const server = createMcpServer(configOverride);
+        const server = createMcpServer(configOverride, { readOnly: sessionReadOnly });
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
           enableJsonResponse: true,

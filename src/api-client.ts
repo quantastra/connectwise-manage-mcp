@@ -37,6 +37,23 @@ export interface CwManageConfig {
   clientId: string;
   /** Set when baseUrl came from the X-CW-Url header; checked before every request. */
   untrustedBaseUrl?: boolean;
+  /**
+   * Read-only session: every non-GET request is refused before it reaches the
+   * network. Independent of tool filtering, so a tool mislabelled read-only
+   * still cannot change Manage data (see access.ts).
+   */
+  readOnly?: boolean;
+}
+
+/** Thrown when a read-only session attempts a ConnectWise write. */
+export class ReadOnlyAccessError extends Error {
+  constructor(method: string) {
+    super(
+      `Read-only access: ConnectWise ${method} requests are blocked for this session. ` +
+        "Ask an administrator for read-write access if you need to change Manage data.",
+    );
+    this.name = "ReadOnlyAccessError";
+  }
 }
 
 export function getConfig(): CwManageConfig | null {
@@ -119,8 +136,11 @@ export class CwManageClient {
   private readonly companyId: string;
   private readonly dispatcher: Agent | undefined;
   private readonly untrustedBaseUrl: string | undefined;
+  /** True when this client refuses every non-GET request. */
+  readonly readOnly: boolean;
 
   constructor(config: CwManageConfig) {
+    this.readOnly = config.readOnly === true;
     // Auth: Basic base64("{companyId}+{publicKey}:{privateKey}")
     const credentials = `${config.companyId}+${config.publicKey}:${config.privateKey}`;
     this.authHeader = `Basic ${Buffer.from(credentials).toString("base64")}`;
@@ -176,6 +196,10 @@ export class CwManageClient {
       params?: Record<string, string | number | undefined>;
     },
   ): Promise<T> {
+    // Read-only guard first: nothing else runs for a blocked write.
+    if (this.readOnly && method.toUpperCase() !== "GET") {
+      throw new ReadOnlyAccessError(method.toUpperCase());
+    }
     // Re-checked per request so a hostname re-pointed after the last call is caught.
     // Known gap (documented, not closed): DNS can change between this lookup and
     // the connection. Closing it needs a runtime lookup/dispatcher that pins the

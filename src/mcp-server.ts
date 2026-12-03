@@ -18,6 +18,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getConfig, CwManageClient, type CwManageConfig } from "./api-client.js";
 import { registerCardResources } from "./resources.js";
+import { isReadOnlyEnv, restrictToReadOnlyTools } from "./access.js";
 import { registerTicketTools } from "./tools/tickets.js";
 import { registerCompanyTools } from "./tools/companies.js";
 import { registerContactTools } from "./tools/contacts.js";
@@ -103,8 +104,15 @@ export function resolveGatewayConfig(
  *
  * @param configOverride - Optional config (gateway mode / Workers headers).
  *   When provided, the client is built from it instead of reading process.env.
+ * @param options.readOnly - Serve only tools annotated readOnlyHint:true and
+ *   block every non-GET ConnectWise request. MCP_READ_ONLY forces this on for
+ *   every session; the option can add read-only, never remove it.
  */
-export function createMcpServer(configOverride?: CwManageConfig): McpServer {
+export function createMcpServer(
+  configOverride?: CwManageConfig,
+  options: { readOnly?: boolean } = {},
+): McpServer {
+  const readOnly = options.readOnly === true || isReadOnlyEnv();
   const server = new McpServer(
     {
       name: "connectwise-manage-mcp",
@@ -161,7 +169,8 @@ export function createMcpServer(configOverride?: CwManageConfig): McpServer {
     return server;
   }
 
-  const client = new CwManageClient(config);
+  // Only add the key when set, so read-write configs are unchanged.
+  const client = new CwManageClient(readOnly ? { ...config, readOnly: true } : config);
 
   registerTicketTools(server, client);
   registerCompanyTools(server, client);
@@ -180,6 +189,8 @@ export function createMcpServer(configOverride?: CwManageConfig): McpServer {
   registerOpportunityTools(server, client);
   registerFinanceProcurementTools(server, client);
   registerProjectProcurementTools(server, client);
+
+  if (readOnly) restrictToReadOnlyTools(server);
 
   return server;
 }

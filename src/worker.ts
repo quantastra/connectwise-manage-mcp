@@ -32,6 +32,7 @@
  * per-request credential headers.
  */
 
+import { isTruthyFlag } from "./access.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
   createMcpServer,
@@ -50,6 +51,8 @@ export interface Env {
   LOG_LEVEL?: string;
   /** Required in env mode when CW_MANAGE_* secrets are set. */
   MCP_BEARER_TOKEN?: string;
+  /** "true" serves only read-only tools and blocks ConnectWise writes. */
+  MCP_READ_ONLY?: string;
 }
 
 /** Constant-time string compare (no early exit on the first differing byte). */
@@ -177,7 +180,9 @@ export default {
       }
 
       // Fresh server + transport per request (stateless).
-      const server = createMcpServer(configOverride);
+      const server = createMcpServer(configOverride, {
+        readOnly: isTruthyFlag(env.MCP_READ_ONLY),
+      });
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,

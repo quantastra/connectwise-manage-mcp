@@ -630,6 +630,8 @@ claude mcp add --transport http cwm "https://$MCP_FQDN/mcp" \
   --header "Authorization: Bearer YOUR_BEARER_TOKEN"
 ```
 
+> The static token is **read-only by default**: it bypasses Entra sign-in, app roles and MFA. To give it read-write access, add `MCP_BEARER_TOKEN_ACCESS=read-write` to the container's environment variables. If nobody uses it, remove `MCP_BEARER_TOKEN` and its secret reference entirely; a random value nobody uses is still a working key.
+>
 > The bearer token uses timing-safe comparison internally. Generate a strong token with `openssl rand -hex 32` and store it only in Key Vault — never in shell history or config files.
 
 ---
@@ -801,7 +803,7 @@ Add exactly: `https://claude.ai/api/mcp/auth_callback`
 
 ### AADSTS65001 — User Has Not Consented / No Role Assigned
 
-The user has not been assigned the `CWM.Access` app role.
+The user has not been assigned the `CWM.Access` or `CWM.Read` app role.
 
 Go to: **Azure portal → Enterprise applications → CWM-MCP-Server → Users and groups → Add user/group**
 

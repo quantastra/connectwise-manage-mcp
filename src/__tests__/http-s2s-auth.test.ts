@@ -61,6 +61,8 @@ const ENV_KEYS = [
   "AZURE_AUDIENCE",
   "MCP_SERVER_URL",
   "MCP_BEARER_TOKEN",
+  "MCP_BEARER_TOKEN_ACCESS",
+  "MCP_READ_ONLY",
 ] as const;
 
 const savedEnv = new Map<string, string | undefined>();
@@ -545,9 +547,59 @@ describe("Entra OAuth replaces S2S in env mode only", () => {
     process.env.AZURE_AUDIENCE = "api://test-audience";
     process.env.MCP_SERVER_URL = "https://mcp.example.invalid";
     process.env.MCP_BEARER_TOKEN = STATIC_BEARER;
-    captureStderr(); // keep [auth]/[audit] startup lines out of test output
+    stderr = captureStderr(); // keep [auth]/[audit] startup lines out of test output
     return (await listen()).port;
   }
+  let stderr: ReturnType<typeof captureStderr>;
+
+  async function listToolsWithBearer(port: number) {
+    const response = await sendHttp({
+      port,
+      method: "POST",
+      path: "/mcp",
+      headers: mcpHeaders({ authorization: `Bearer ${STATIC_BEARER}` }),
+      body: toolsListBody,
+    });
+    expect(response.status).toBe(200);
+    const tools = (JSON.parse(response.body) as { result: { tools: { name: string }[] } }).result
+      .tools;
+    return tools.map((tool) => tool.name);
+  }
+
+  it("env mode: the static bearer is read-only by default", async () => {
+    const port = await startOauth("env");
+    delete process.env.MCP_BEARER_TOKEN_ACCESS;
+    resetCredentialSpies();
+
+    const names = await listToolsWithBearer(port);
+    expect(names.length).toBe(63);
+    expect(names).toContain("cw_search_tickets");
+    expect(names).not.toContain("cw_update_invoice");
+    expect(constructed).toHaveLength(1);
+    expect(constructed[0]?.readOnly).toBe(true);
+    expect(stderr.text()).toMatch(/\[audit\] cli-user \| .* \| POST \/mcp \| read-only/);
+  });
+
+  it("env mode: MCP_BEARER_TOKEN_ACCESS=read-write restores every tool", async () => {
+    const port = await startOauth("env");
+    process.env.MCP_BEARER_TOKEN_ACCESS = "read-write";
+    resetCredentialSpies();
+
+    const names = await listToolsWithBearer(port);
+    expect(names.length).toBe(89);
+    expect(constructed[0]?.readOnly).toBeUndefined();
+    expect(stderr.text()).toMatch(/\| POST \/mcp \| read-write/);
+  });
+
+  it("env mode: MCP_READ_ONLY wins over a read-write bearer", async () => {
+    const port = await startOauth("env");
+    process.env.MCP_BEARER_TOKEN_ACCESS = "read-write";
+    process.env.MCP_READ_ONLY = "true";
+    resetCredentialSpies();
+
+    expect((await listToolsWithBearer(port)).length).toBe(63);
+    expect(constructed[0]?.readOnly).toBe(true);
+  });
 
   it("env mode: no S2S header and no bearer gets the OAuth 401, not the S2S 401", async () => {
     const port = await startOauth("env");

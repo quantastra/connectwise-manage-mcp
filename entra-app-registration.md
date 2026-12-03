@@ -91,6 +91,14 @@ App roles let you restrict access to specific users or groups in your tenant.
    - **Description:** `Grants access to the ConnectWise Manage MCP tools`
    - **Do you want to enable this app role?** → checked
 3. Click **Apply**
+4. Optional, for read-only users: **Create app role** again with
+   - **Display name:** `CWM Read`
+   - **Allowed member types:** `Users/Groups`
+   - **Value:** `CWM.Read`
+   - **Description:** `Read-only access to the ConnectWise Manage MCP tools`
+   - **Do you want to enable this app role?** → checked
+
+   A token with only `CWM.Read` gets the 63 read-only tools, and the server blocks every ConnectWise write for that session. A token with `CWM.Access` (alone or with `CWM.Read`) is read-write. Rename the role with `AZURE_READONLY_ROLE`.
 
 ---
 
@@ -113,8 +121,10 @@ The app role created in Step 6 must be explicitly assigned — it isn't granted 
 1. Navigate to **Azure Active Directory** → **Enterprise applications** → search for `CWM-MCP-Server` → open it
 2. Go to **Users and groups** → **Add user/group**
 3. Select the users or security group that should have access
-4. Under **Select a role**, choose **CWM Access**
+4. Under **Select a role**, choose **CWM Access** for read-write users, or **CWM Read** for read-only users
 5. Click **Assign**
+
+Role changes take effect on the user's next access token (up to about an hour). Clients cache the tool list, so a user may need to reconnect the connector to see the new set.
 
 ---
 
@@ -127,6 +137,7 @@ AZURE_TENANT_ID=<Directory (tenant) ID from Overview>
 AZURE_CLIENT_ID=<Application (client) ID from Overview>
 AZURE_AUDIENCE=api://<Application (client) ID>
 AZURE_REQUIRED_ROLE=CWM.Access
+# AZURE_READONLY_ROLE=CWM.Read   (default; set empty to turn it off)
 ```
 
 ---
@@ -143,7 +154,7 @@ docker compose logs connectwise-manage-mcp | grep "\[auth\]"
 ```
 
 **`AADSTS65001` — user has not consented / no role assigned**
-The user hasn't been assigned the `CWM.Access` app role. Complete Step 8 above.
+The user hasn't been assigned the `CWM.Access` or `CWM.Read` app role. Complete Step 8 above.
 
 **`accessTokenAcceptedVersion` was not saved**
 Go back to the Manifest and verify the field is present with value `2` (integer, not string). If Azure reset it during a save, re-add it.

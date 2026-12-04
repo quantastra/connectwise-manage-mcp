@@ -566,6 +566,19 @@ describe("Entra OAuth replaces S2S in env mode only", () => {
     return tools.map((tool) => tool.name);
   }
 
+  it("env mode: a request with no bearer logs bearer_missing", async () => {
+    const port = await startOauth("env");
+    const response = await sendHttp({
+      port,
+      method: "POST",
+      path: "/mcp",
+      headers: mcpHeaders(),
+      body: toolsListBody,
+    });
+    expect(response.status).toBe(401);
+    expect(stderr.text()).toContain('{"event":"bearer_missing"}');
+  });
+
   it("env mode: the static bearer is read-only by default", async () => {
     const port = await startOauth("env");
     delete process.env.MCP_BEARER_TOKEN_ACCESS;

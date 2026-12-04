@@ -24,6 +24,38 @@ export function safeOAuthErrorCode(value: unknown): string {
   return typeof value === "string" && /^[a-z_]{1,40}$/.test(value) ? value : "unrecognised_error";
 }
 
+/**
+ * Host part of a client redirect URI, for logs. Lets a log reader tell
+ * claude.ai from chatgpt.com without logging the full URI. Anything that is
+ * not a plain https hostname is reported as "other"; absent is "none".
+ */
+export function redirectHostLabel(uri: unknown): string {
+  if (typeof uri !== "string" || uri === "") return "none";
+  try {
+    const url = new URL(uri);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === "https:" && /^[a-z0-9.-]{1,100}$/.test(host) ? host : "other";
+  } catch {
+    return "other";
+  }
+}
+
+/** OAuth grant type for logs: the two this server supports, else "other". */
+export function grantTypeLabel(value: unknown): string {
+  return value === "authorization_code" || value === "refresh_token" ? value : "other";
+}
+
+/**
+ * One JSON line per auth step. Together these show where a session ends:
+ * client_registered and authorize_redirect mark a full (interactive) sign-in,
+ * token_issued with grant_type=refresh_token marks a silent refresh, and
+ * token_exchange_rejected / bearer_rejected show why one failed. No token,
+ * code, URI or Azure response text is ever included.
+ */
+function logAuthEvent(event: Record<string, string | number | boolean>): void {
+  console.error(JSON.stringify(event));
+}
+
 const MAX_BODY_BYTES = 65_536; // 64 KB — sufficient for any OAuth request body
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -125,6 +157,8 @@ export async function handleRegister(
     }
   }
 
+  logAuthEvent({ event: "client_registered", client: redirectHostLabel(requestedRedirectUris[0]) });
+
   sendJson(res, 201, {
     client_id: config.clientId,
     client_id_issued_at: Math.floor(Date.now() / 1000),
@@ -184,6 +218,11 @@ export function handleAuthorize(
     `https://login.microsoftonline.com/${config.tenantId}/oauth2/v2.0/authorize?` +
     azureParams.toString();
 
+  logAuthEvent({
+    event: "authorize_redirect",
+    client: redirectHostLabel(incomingUrl.searchParams.get("redirect_uri")),
+  });
+
   res.writeHead(302, { Location: azureAuthUrl });
   res.end();
 }
@@ -202,6 +241,7 @@ export async function handleToken(
 ): Promise<void> {
   const body = await readBody(req);
   const params = new URLSearchParams(body);
+  const grantType = grantTypeLabel(params.get("grant_type"));
 
   // Override client_id; drop resource (Azure AD v2 uses scope, not resource —
   // sending both causes AADSTS9010010 when they don't match)
@@ -242,6 +282,7 @@ export async function handleToken(
       console.error(
         JSON.stringify({
           event: "token_exchange_rejected",
+          grant_type: grantType,
           status: azureRes.status,
           error: safeOAuthErrorCode(sanitized.error),
         }),
@@ -250,6 +291,25 @@ export async function handleToken(
       res.end(JSON.stringify(sanitized));
       return;
     }
+
+    // Record whether Entra issued a refresh token and the access token's
+    // lifetime. Only the field's presence and the number are logged.
+    let expiresIn = -1;
+    let refreshIssued = false;
+    try {
+      const parsed = JSON.parse(azureBody) as { expires_in?: unknown; refresh_token?: unknown };
+      const raw = Number(parsed.expires_in);
+      if (Number.isFinite(raw)) expiresIn = Math.round(raw);
+      refreshIssued = typeof parsed.refresh_token === "string" && parsed.refresh_token !== "";
+    } catch {
+      // Not JSON: pass it through unchanged, log what we know.
+    }
+    logAuthEvent({
+      event: "token_issued",
+      grant_type: grantType,
+      expires_in: expiresIn,
+      refresh_token_issued: refreshIssued,
+    });
 
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(azureBody);

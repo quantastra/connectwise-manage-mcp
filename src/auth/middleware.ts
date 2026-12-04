@@ -28,6 +28,8 @@ export function getEntraConfig(): EntraConfig {
     audience,
     extraAudiences,
     requiredRole: process.env.AZURE_REQUIRED_ROLE ?? "CWM.Access",
+    // Set AZURE_READONLY_ROLE="" to turn the read-only role off.
+    readOnlyRole: (process.env.AZURE_READONLY_ROLE ?? "CWM.Read").trim() || undefined,
     serverUrl: serverUrl.replace(/\/$/, ""),
     bearerToken: process.env.MCP_BEARER_TOKEN || undefined,
   };
@@ -93,14 +95,18 @@ export async function validateToken(
         throw new AuthError("Token tenant does not match expected tenant", 401);
       }
 
-      // Validate app role
+      // Validate app role. The read-write role wins when both are present.
       const roles: string[] = payload.roles ?? [];
-      if (!roles.includes(config.requiredRole)) {
+      const hasReadWrite = roles.includes(config.requiredRole);
+      const hasReadOnly =
+        config.readOnlyRole !== undefined && roles.includes(config.readOnlyRole);
+      if (!hasReadWrite && !hasReadOnly) {
+        const accepted = [config.requiredRole, config.readOnlyRole].filter(Boolean);
         console.error(
-          `[auth] Role check failed — token has roles: [${roles.join(", ")}], required: ${config.requiredRole}`,
+          `[auth] Role check failed — token has roles: [${roles.join(", ")}], accepted: ${accepted.join(" or ")}`,
         );
         throw new AuthError(
-          `Access denied: missing required role '${config.requiredRole}'`,
+          `Access denied: missing required role '${accepted.join("' or '")}'`,
           403,
         );
       }
@@ -117,6 +123,7 @@ export async function validateToken(
         name: payload.name,
         roles,
         oid: payload.oid ?? payload.sub ?? "",
+        readOnly: !hasReadWrite,
       };
     } catch (err) {
       if (err instanceof AuthError) throw err;

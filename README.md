@@ -43,6 +43,9 @@ For deploying to **Azure Container Apps** with Entra ID OAuth 2.1, see [AZURE_AC
 | `MCP_HTTP_HOST` | No | Bind address when `MCP_TRANSPORT=http`. Defaults to `127.0.0.1`. A configured `CONDUIT_S2S_SECRET` honors this value. The container image sets `0.0.0.0`. |
 | `CONDUIT_S2S_SECRET` | Yes for HTTP | Service-to-service secret. The HTTP server logs an error and exits non-zero when this is empty or a known placeholder (`changeme`, `secret`, `your-s2s-secret`, `replace-me`, and similar). Compose will not start when it is unset. Never commit a real value. Leave it empty in `.env.example`. |
 | `MCP_ALLOW_INSECURE_DEV` | No | Set to `1` only for local development to start HTTP without `CONDUIT_S2S_SECRET`. The process logs a warning, does not enforce `X-Gateway-S2S`, and listens on `127.0.0.1` only (a wider `MCP_HTTP_HOST` is overridden). A placeholder secret is still refused. |
+| `MCP_READ_ONLY` | No | Set to `true` to make every session read-only: only the 63 tools annotated `readOnlyHint: true` are served and every non-GET ConnectWise request is refused. Applies to stdio, HTTP and the Worker. See [Read-only access](#read-only-access). |
+| `AZURE_READONLY_ROLE` | No | Entra app role that grants read-only access when `MCP_OAUTH_ENABLED=true` (default: `CWM.Read`). Set it to an empty string to turn the read-only role off. `AZURE_REQUIRED_ROLE` (default `CWM.Access`) stays the read-write role. |
+| `MCP_BEARER_TOKEN_ACCESS` | No | Access level for the static `MCP_BEARER_TOKEN` on the Node HTTP server: `read-only` (default) or `read-write`. |
 | `AUTH_MODE` | No | `env` (default) or `gateway`. Gateway mode requires `X-CW-Company-Id`, `X-CW-Public-Key`, `X-CW-Private-Key`, and `X-CW-Client-Id` on each `/mcp` request. `env` uses `CW_MANAGE_*` after S2S auth succeeds. |
 
 `/health` stays unauthenticated and does not read ConnectWise credentials. The stdio transport does not use `CONDUIT_S2S_SECRET`.
@@ -64,6 +67,21 @@ X-Gateway-S2S: t=1710000000,v1=<hmac-sha256("t=1710000000")>
 In `AUTH_MODE=gateway`, `/mcp` also requires `X-CW-Company-Id`, `X-CW-Public-Key`, `X-CW-Private-Key`, and `X-CW-Client-Id` (`X-CW-URL` is optional). Those headers are the credential source for that request. A request missing any required header returns 401.
 
 Entra OAuth discovery routes stay available when `MCP_OAUTH_ENABLED=true`. `POST /mcp` still requires a valid `X-Gateway-S2S` header when the secret is set.
+
+### Read-only access
+
+A session is read-only when any of these is true:
+
+- `MCP_READ_ONLY=true` is set on the server (forces every session; a role cannot turn it off).
+- With `MCP_OAUTH_ENABLED=true`, the caller's Entra token has the read-only app role (`CWM.Read`) and not the read-write role (`CWM.Access`). A token with both is read-write. A token with neither is refused with 403.
+- The caller used the static `MCP_BEARER_TOKEN` and `MCP_BEARER_TOKEN_ACCESS` is not `read-write`. That token bypasses Entra sign-in, app roles and MFA, so it is read-only by default.
+
+A read-only session has two independent guards:
+
+1. **Tool filtering.** After registration, every tool that does not advertise `readOnlyHint: true` is removed, so the client never lists it and a call returns "tool not found". A tool with no annotation is treated as a write and removed.
+2. **Client guard.** The ConnectWise client for the session refuses every POST, PATCH, PUT and DELETE before it reaches the network. A tool whose annotation is wrong still cannot change Manage data.
+
+The interactive ticket card hides its "Add note" control in read-only sessions. Each `/mcp` request logs the access level on its `[audit]` line. For a guarantee that does not depend on this server, point read-only deployments at a ConnectWise API member whose security role has Inquire permissions only.
 
 ### API Base URL (`CW_MANAGE_URL`)
 

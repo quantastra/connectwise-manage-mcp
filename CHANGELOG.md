@@ -1,6 +1,12 @@
 ## [Unreleased]
 
+### Added
+
+- **Read-only access.** A second Entra app role, `CWM.Read` (`AZURE_READONLY_ROLE`), gives read-only sessions alongside the read-write `CWM.Access`. `MCP_READ_ONLY=true` forces every session read-only (stdio, HTTP and Worker). A read-only session serves only tools annotated `readOnlyHint: true` (63 of 89; unannotated tools are removed), and its ConnectWise client refuses every POST, PATCH, PUT and DELETE before the network, so a mislabelled tool still cannot write. The ticket card hides "Add note" for read-only sessions, and the `[audit]` line records `read-only` or `read-write`.
+
 ### Changed
+
+- **Behaviour change: the static `MCP_BEARER_TOKEN` is read-only by default** on the Node HTTP server, because it bypasses Entra sign-in, app roles and MFA. Set `MCP_BEARER_TOKEN_ACCESS=read-write` to restore full access. The Cloudflare Worker bearer token is unchanged.
 
 - **Faster ticket searches for Copilot and other clients.** `cw_search_tickets` accepts optional `fields` (passed through as ConnectWise's `fields` query parameter, same as `cw_search_projects`) so a caller can ask for just id, summary, status, company, board, priority and dates. The result is serialized as compact JSON, not pretty-printed, which shrinks a page of tickets several times. The default page size is still 25. The Manage API client timeout is 55 seconds (was 30), so a long search is not cut off before the gateway's 60-second non-Copilot deadline.
 

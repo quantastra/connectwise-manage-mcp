@@ -114,6 +114,8 @@ interface CwNote {
  * pass a plain mock).
  */
 export interface CardDataClient {
+  /** Read-only sessions get no in-card "Add note" (no noteDefaults). */
+  readonly readOnly?: boolean;
   get(
     path: string,
     params?: Record<string, string | number | undefined>,
@@ -139,12 +141,15 @@ export async function buildTicketCard(
       id: ticket.id,
       summary: ticket.summary,
       notes: [],
-      // ConnectWise marks internal-only notes with internalAnalysisFlag —
-      // "Internal Analysis" notes are never shown in the customer portal, so
-      // an internal-only default is always safe. The card never guesses
-      // visibility itself.
-      noteDefaults: { internalAnalysisFlag: true },
     };
+    // ConnectWise marks internal-only notes with internalAnalysisFlag —
+    // "Internal Analysis" notes are never shown in the customer portal, so
+    // an internal-only default is always safe. The card never guesses
+    // visibility itself. Read-only sessions get no noteDefaults, which hides
+    // the "Add note" control (cw_add_ticket_note is not registered for them).
+    if (client.readOnly !== true) {
+      card.noteDefaults = { internalAnalysisFlag: true };
+    }
 
     const status = refLabel(ticket.status);
     const priority = refLabel(ticket.priority);

@@ -322,6 +322,7 @@ export async function startHttpTransport(): Promise<HttpServer> {
           const authHeader = req.headers.authorization;
 
           if (!authHeader?.startsWith("Bearer ")) {
+            console.error(JSON.stringify({ event: "bearer_missing" }));
             res.writeHead(401, {
               "Content-Type": "application/json",
               "WWW-Authenticate": `Bearer resource_metadata="${entraConfig.serverUrl}/.well-known/oauth-protected-resource"`,

@@ -141,6 +141,17 @@ export async function validateToken(
       console.error(
         `[auth] JWT validation failed. tokenAudience=${JSON.stringify(decoded.aud)} triedAudiences=${JSON.stringify(audiencesToTry)}`,
       );
+      // Expired vs otherwise invalid, and how long ago it expired. An expired
+      // token that keeps arriving means the client is not refreshing.
+      const exp = typeof decoded.exp === "number" ? decoded.exp : undefined;
+      const now = Math.floor(Date.now() / 1000);
+      console.error(
+        JSON.stringify(
+          exp !== undefined && exp <= now
+            ? { event: "bearer_rejected", reason: "expired", expired_seconds_ago: now - exp }
+            : { event: "bearer_rejected", reason: "invalid" },
+        ),
+      );
     }
   } catch {
     // ignore decode errors
